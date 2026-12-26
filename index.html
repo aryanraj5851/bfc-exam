@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BFC Student</title>
+<style>
+:root{--bg:#eef3f1;--card:#fff;--ink:#14332b;--line:#b9ccc5;--btn:#0f6b53;--err:#a3271b}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0f1f1b;--card:#17302a;--ink:#e7f2ee;--line:#3d5e54;--btn:#1d8a6c;--err:#ff9d91}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 system-ui,sans-serif;padding:24px 16px}
+main{max-width:400px;margin:auto;background:var(--card);border-top:6px solid var(--btn);padding:24px;border-radius:6px}
+h1{font:700 26px/1.2 Georgia,serif;margin:0 0 20px}
+label{display:block;margin:14px 0 4px}
+input,select,button{width:100%;font:inherit;padding:12px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+button{margin-top:20px;background:var(--btn);border-color:var(--btn);color:#fff;font-weight:700}
+button:disabled{opacity:.6}
+#msg{color:var(--err);min-height:1.5em}
+[hidden]{display:none}
+</style>
+</head>
+<body>
+<main>
+<h1>Bihar Future Champions</h1>
+<p>Parent ya guardian ke saath bharein.</p>
+<form id="auth">
+  <label for="email">Email</label><input id="email" type="email" required>
+  <label for="password">Password (kam se kam 8 akshar)</label><input id="password" type="password" minlength="8" required>
+  <button id="loginBtn">Login karein</button>
+  <h2>Naya account</h2>
+  <label for="full_name">Student ka poora naam</label><input id="full_name">
+  <label for="mobile">Mobile (10 ank)</label><input id="mobile" inputmode="numeric" maxlength="10">
+  <label for="cls">Class</label><select id="cls"><option value="">Chunein</option></select>
+  <button type="button" id="signBtn">Account banayein</button>
+</form>
+<form id="profile" hidden>
+  <h2 id="hello"></h2>
+  <div id="fields"></div>
+  <button id="saveBtn">Details save karein</button>
+  <button type="button" id="outBtn">Logout</button>
+</form>
+<section id="docs" hidden><h2>Photo aur School ID</h2>
+  <p>JPG ya PNG. Photo apne aap 20 KB tak chhoti hogi. School ID 5 MB tak. Aadhaar upload na karein.</p>
+  <label for="photo">Student ki photo</label><input id="photo" type="file" accept="image/jpeg,image/png">
+  <p id="photo-status" style="font-weight:700"></p>
+  <label for="school-id">School ID</label><input id="school-id" type="file" accept="image/jpeg,image/png">
+  <p id="school-id-status" style="font-weight:700"></p>
+</section>
+<section id="exams" hidden><h2>Mere exam</h2><div id="list"></div></section>
+<section id="paper" hidden>
+  <h2 id="clock" style="position:sticky;top:0;background:var(--card)"></h2>
+  <div id="qs"></div>
+  <button type="button" id="submitBtn">Exam submit karein</button>
+</section>
+<p id="msg" role="status" style="position:sticky;bottom:0;background:var(--card)"></p>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const say = t => { $("msg").textContent = t; };
+const FIELDS = [["date_of_birth","Janm tithi","date"],["guardian_name","Pita / Guardian ka naam"],
+  ["school_name","School ka naam"],["state","State"],["district","District"],["block","Block"],
+  ["village","Village"],["pin_code","PIN code (6 ank)"]];
+for (let c = 3; c <= 12; c++) $("cls").add(new Option("Class " + c, c));
+for (const [id, text, type] of FIELDS) {
+  const label = document.createElement("label"), input = document.createElement("input");
+  label.htmlFor = input.id = id;
+  label.textContent = text;
+  input.type = type || "text";
+  input.required = true;
+  $("fields").append(label, input);
+}
+if (!window.supabase) say("Internet check karke page reload karein.");
+else {
+  const db = window.supabase.createClient("https://npddqjmcxjghccxmrjud.supabase.co",
+    "sb_publishable_0t9LZwnLd8owtxKXvNE_gw_EqdGUqDa", { auth: { persistSession: false } });
+  let userId;
+  const run = async (btn, fn) => {
+    say(""); btn.disabled = true;
+    try { await fn(); } catch (err) { say("Error: " + err.message); }
+    btn.disabled = false;
+  };
+  $("auth").addEventListener("submit", e => {
+    e.preventDefault();
+    run($("loginBtn"), async () => {
+      const { data, error } = await db.auth.signInWithPassword(
+        { email: $("email").value.trim(), password: $("password").value });
+      if (error) throw error;
+      userId = data.user.id;
+      const { data: s, error: e2 } = await db.from("students").select("*").eq("user_id", userId).maybeSingle();
+      if (e2) throw e2;
+      if (!s) { await db.auth.signOut(); throw new Error("Is account ki student profile nahi hai."); }
+      $("hello").textContent = s.full_name + ", Class " + s.class;
+      for (const [id] of FIELDS) $(id).value = s[id] || "";
+      $("password").value = "";
+      $("auth").hidden = true;
+      $("profile").hidden = false;
+      await loadExams(s.class);
+      studentId = s.id;
+      $("docs").hidden = !s.guardian_consent;
+      if (s.guardian_consent) await showStatus();
+      say(s.guardian_consent ? "Guardian consent verified." : "Guardian consent abhi verify nahi hua.");
+    });
+  });
+  $("signBtn").addEventListener("click", () => run($("signBtn"), async () => {
+    const full_name = $("full_name").value.trim(), mobile = $("mobile").value.trim(), c = $("cls").value;
+    if (!$("auth").reportValidity()) return;
+    if (!full_name || !/^[0-9]{10}$/.test(mobile) || !c) throw new Error("Naam, 10 ank ka mobile aur class bharein.");
+    const { error } = await db.auth.signUp({ email: $("email").value.trim(), password: $("password").value,
+      options: { data: { full_name, mobile, class: c } } });
+    if (error) throw error;
+    say("Email check karke confirm karein, phir login karein.");
+  }));
+  $("profile").addEventListener("submit", e => {
+    e.preventDefault();
+    run($("saveBtn"), async () => {
+      const row = Object.fromEntries(FIELDS.map(([id]) => [id, $(id).value.trim()]));
+      const { error } = await db.from("students").update(row).eq("user_id", userId);
+      if (error) throw error;
+      say("Details save ho gayi.");
+    });
+  });
+  let reg, timer, myClass, studentId;
+  async function shrink(file) {
+    const img = await createImageBitmap(file);
+    const canvas = document.createElement("canvas");
+    for (let side = 400; side >= 100; side -= 50) {
+      const scale = Math.min(1, side / Math.max(img.width, img.height));
+      canvas.width = Math.round(img.width * scale);
+      canvas.height = Math.round(img.height * scale);
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      for (const q of [0.8, 0.6, 0.45]) {
+        const blob = await new Promise(done => canvas.toBlob(done, "image/jpeg", q));
+        if (blob.size <= 20480) {
+          if (blob.size < 1024) throw new Error("Photo 1 KB se chhoti hai, saaf photo chunein.");
+          return blob;
+        }
+      }
+    }
+    throw new Error("Photo 20 KB tak chhoti nahi ho payi, doosri photo chunein.");
+  }
+  const NAMES = { photo: "Photo", "school-id": "School ID" };
+  const status = (kind, text) => { $(kind + "-status").textContent = text; };
+  async function showStatus() {
+    for (const kind of ["photo", "school-id"]) {
+      const bucket = kind === "photo" ? "student-photos" : "student-docs";
+      const { data, error } = await db.storage.from(bucket).list(studentId);
+      status(kind, error ? "Status pata nahi chala." :
+        data.some(f => f.name === kind) ? "✅ " + NAMES[kind] + " upload ho chuki hai. Badalne ke liye nayi file chunein." :
+        "❌ " + NAMES[kind] + " abhi upload nahi hui.");
+    }
+  }
+  for (const kind of ["photo", "school-id"]) $(kind).addEventListener("change", async () => {
+    let file = $(kind).files[0];
+    if (!file) return;
+    say("Upload ho raha hai...");
+    status(kind, "⏳ Upload ho raha hai...");
+    let bucket = "student-docs";
+    if (kind === "photo") {
+      bucket = "student-photos";
+      try { file = await shrink(file); }
+      catch (err) { say("Error: " + err.message); status(kind, "❌ Upload nahi hua."); $(kind).value = ""; return; }
+    }
+    const { error } = await db.storage.from(bucket)
+      .upload(studentId + "/" + kind, file, { upsert: true, contentType: file.type });
+    say(error ? "Upload nahi hua: " + error.message : NAMES[kind] + " upload ho gayi.");
+    status(kind, error ? "❌ Upload nahi hua, dobara chunein." : "✅ " + NAMES[kind] + " upload ho gayi.");
+    if (error) $(kind).value = "";
+  });
+  const ok = ({ data, error }) => { if (error) throw error; return data; };
+  const el = (tag, text) => Object.assign(document.createElement(tag), { textContent: text || "" });
+  const button = (text, fn) => {
+    const b = el("button", text);
+    b.type = "button";
+    b.addEventListener("click", () => run(b, fn));
+    return b;
+  };
+
+  async function loadExams(cls) {
+    myClass = cls;
+    const exams = ok(await db.from("exams").select("id, exam_name, starts_at, last_start_at")
+      .eq("class", cls).eq("is_active", true));
+    const regs = ok(await db.from("registrations").select("id, exam_id, registration_number, submitted_at"));
+    const fmt = t => t ? new Date(t).toLocaleString("en-IN") : "tay nahi";
+    $("list").replaceChildren(...exams.map(x => {
+      const box = el("div"), r = regs.find(r => r.exam_id === x.id);
+      box.append(el("h3", x.exam_name), el("p", "Start: " + fmt(x.starts_at) + " se " + fmt(x.last_start_at) + " ke beech"));
+      if (!r) box.append(button("Exam ke liye register karein", async () => {
+        ok(await db.rpc("register_for_exam", { p_exam_id: x.id }));
+        await loadExams(cls);
+        say("Registration ho gaya.");
+      }));
+      else {
+        box.append(el("p", "Registration: " + r.registration_number));
+        if (r.submitted_at) box.append(el("p", "Exam submit ho chuka hai."),
+          button("Submission pakka karein", async () => {
+            ok(await db.rpc("calculate_exam_result", { p_registration_id: r.id }));
+            say("Aapka exam record ho gaya.");
+          }));
+        else box.append(button("Start / jaari rakhein", () => startExam(r.id, x.id)));
+        const merit = el("div");
+        box.append(button("Merit list dekhein", async () => {
+          const rows = ok(await db.rpc("merit_list", { p_exam_id: x.id }));
+          const table = el("table");
+          table.style.cssText = "border-collapse:collapse;font-size:14px;width:100%";
+          [["Rank", "Naam", "Pita / Guardian", "Exam", "Marks"],
+            ...rows.map(m => [m.merit_rank, m.student_name, m.guardian_name || "-", m.exam_title, m.score])
+          ].forEach((cells, i) => {
+            const tr = table.insertRow();
+            for (const c of cells) {
+              const td = el(i ? "td" : "th", String(c));
+              td.style.cssText = "border:1px solid var(--line);padding:6px;text-align:left";
+              tr.append(td);
+            }
+          });
+          merit.style.overflowX = "auto";
+          merit.replaceChildren(table);
+          if (!rows.length) merit.textContent = "Kisi ne exam nahi diya.";
+        }), merit);
+      }
+      return box;
+    }));
+    if (!exams.length) $("list").textContent = "Abhi aapki class ka koi exam chalu nahi hai.";
+    $("exams").hidden = false;
+  }
+
+  async function startExam(regId, examId) {
+    const res = await db.rpc("start_exam", { p_registration_id: regId });
+    reg = regId;
+    if (res.error && res.error.message.includes("Exam time expired")) return finish();
+    const t = ok(res)[0];
+    const qs = ok(await db.from("questions")
+      .select("id, question_number, question_text, option_a, option_b, option_c, option_d")
+      .eq("exam_id", examId).order("question_number"));
+    const old = ok(await db.from("answers").select("question_id, selected_option").eq("registration_id", reg));
+    $("qs").replaceChildren(...qs.map(q => {
+      const box = el("fieldset");
+      box.append(el("legend", "Q" + q.question_number), el("p", q.question_text));
+      for (const k of ["A", "B", "C", "D"]) {
+        const label = el("label"), input = el("input");
+        input.type = "radio";
+        input.name = q.id;
+        input.style.width = "auto";
+        input.checked = old.some(a => a.question_id === q.id && a.selected_option === k);
+        input.addEventListener("change", async () => {
+          say("Save ho raha hai...");
+          const { error } = await db.from("answers").upsert(
+            { registration_id: reg, question_id: q.id, selected_option: k },
+            { onConflict: "registration_id,question_id" });
+          if (error) input.checked = false;
+          say(error ? "Jawab save nahi hua, dobara chunein: " + error.message : "Jawab save ho gaya.");
+        });
+        label.append(input, " " + k + ") " + q["option_" + k.toLowerCase()]);
+        box.append(label);
+      }
+      return box;
+    }));
+    $("profile").hidden = $("exams").hidden = $("docs").hidden = true;
+    $("paper").hidden = false;
+    const end = new Date(t.exam_ends_at).getTime();
+    const tick = () => {
+      const left = Math.max(0, Math.floor((end - Date.now()) / 1000));
+      $("clock").textContent = "Bacha time: " + Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0");
+      if (!left) { clearInterval(timer); run($("submitBtn"), finish); }
+    };
+    clearInterval(timer);
+    timer = setInterval(tick, 1000);
+    tick();
+  }
+
+  async function finish() {
+    const { error } = await db.rpc("submit_exam", { p_registration_id: reg });
+    if (error && !error.message.includes("already submitted")) throw error;
+    clearInterval(timer);
+    $("paper").hidden = true;
+    $("profile").hidden = $("docs").hidden = false;
+    ok(await db.rpc("calculate_exam_result", { p_registration_id: reg }));
+    await loadExams(myClass);
+    say("Exam submit ho gaya.");
+  }
+
+  $("submitBtn").addEventListener("click", () => {
+    if (confirm("Exam submit karein? Iske baad jawab nahi badlenge.")) run($("submitBtn"), finish);
+  });
+
+  $("outBtn").addEventListener("click", async () => {
+    await db.auth.signOut();
+    $("exams").hidden = $("docs").hidden = true;
+    $("profile").reset();
+    for (const kind of ["photo", "school-id"]) { $(kind).value = ""; status(kind, ""); } $("profile").hidden = true; $("auth").hidden = false; say("");
+  });
+}
+</script>
+</body>
+</html>

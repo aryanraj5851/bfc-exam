@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BFC Admin Login</title>
+<style>
+:root{--bg:#eef3f1;--card:#fff;--ink:#14332b;--line:#b9ccc5;--btn:#0f6b53;--err:#a3271b}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0f1f1b;--card:#17302a;--ink:#e7f2ee;--line:#3d5e54;--btn:#1d8a6c;--err:#ff9d91}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 system-ui,sans-serif;padding:24px 16px}
+main{max-width:400px;margin:auto;background:var(--card);border-top:6px solid var(--btn);padding:24px;border-radius:6px}
+h1{font:700 26px/1.2 Georgia,serif;margin:0 0 20px}
+label{display:block;margin:14px 0 4px}
+input,select,textarea,button{width:100%;font:inherit;padding:12px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+button{margin-top:20px;background:var(--btn);border-color:var(--btn);color:#fff;font-weight:700}
+button:disabled{opacity:.6}
+#msg{color:var(--err);min-height:1.5em}
+[hidden]{display:none}
+</style>
+</head>
+<body>
+<main>
+  <h1>Bihar Future Champions</h1>
+
+  <form id="loginForm">
+    <label for="email">Admin email</label>
+    <input id="email" type="email" autocomplete="username" required>
+    <label for="password">Password</label>
+    <input id="password" type="password" autocomplete="current-password" required>
+    <button id="loginBtn">Login karein</button>
+  </form>
+
+  <section id="panel" hidden>
+    <p>Aap super admin ke roop mein login hain.</p>
+    <p id="count"></p>
+    <form id="examForm">
+      <h2>Naya exam banayein</h2>
+      <label for="name">Exam ka naam</label>
+      <input id="name" maxlength="100" required>
+      <label for="cls">Class</label>
+      <select id="cls" required><option value="">Class chunein</option></select>
+      <p>25 sawaal, 30 minute. Exam abhi band (draft) rahega.</p>
+      <button id="saveBtn">Exam save karein</button>
+    </form>
+    <p id="ok" role="status"></p>
+    <form id="tForm">
+      <h2>Date aur time set karein</h2>
+      <label for="tExam">Exam</label>
+      <select id="tExam" required></select>
+      <label for="ro">Form khulne ka time</label><input id="ro" type="datetime-local" required>
+      <label for="rc">Form band hone ka time</label><input id="rc" type="datetime-local" required>
+      <label for="st">Exam slot shuru</label><input id="st" type="datetime-local" required>
+      <label for="ls">Aakhri Start time</label><input id="ls" type="datetime-local" required>
+      <label for="rp">Result publish hone ka time</label><input id="rp" type="datetime-local" required>
+      <button id="tBtn">Time save karein</button>
+      <p id="tMsg" role="status"></p>
+    </form>
+    <h2>Guardian consent baaki</h2>
+    <ul id="pending"></ul>
+    <p id="cMsg" role="status"></p>
+    <h2>Student documents</h2>
+    <button type="button" id="docsBtn">Verified students dikhayein</button>
+    <ul id="docsList"></ul>
+    <form id="qForm">
+      <h2>Sawaal jodein</h2>
+      <label for="exam">Exam</label>
+      <select id="exam" required></select>
+      <p id="qInfo"></p>
+      <label for="subject">Sawaal (Hindi / English dono likh sakte hain)</label>
+      <textarea id="subject" rows="4" required></textarea>
+      <label for="a">Option A</label><input id="a" required>
+      <label for="b">Option B</label><input id="b" required>
+      <label for="c">Option C</label><input id="c" required>
+      <label for="d">Option D</label><input id="d" required>
+      <label for="key">Sahi jawab</label>
+      <select id="key" required>
+        <option value="">Chunein</option><option>A</option><option>B</option><option>C</option><option>D</option>
+      </select>
+      <button id="qBtn">Sawaal save karein</button>
+      <p id="qMsg" role="status"></p>
+    </form>
+    <ul id="list"></ul>
+    <p id="msg" role="alert"></p>
+    <button type="button" id="logoutBtn">Logout karein</button>
+  </section>
+
+  <p id="loginMsg" role="alert"></p>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+
+if (!window.supabase) {
+  $("loginMsg").textContent = "Library load nahi hui. Internet check karke page reload karein.";
+  $("loginBtn").disabled = true;
+} else {
+  const db = window.supabase.createClient(
+    "https://npddqjmcxjghccxmrjud.supabase.co",
+    "sb_publishable_0t9LZwnLd8owtxKXvNE_gw_EqdGUqDa",
+    { auth: { persistSession: false } }
+  );
+
+  $("loginForm").addEventListener("submit", async e => {
+    e.preventDefault();
+    $("loginMsg").textContent = "";
+    $("loginBtn").disabled = true;
+    try {
+      const { error } = await db.auth.signInWithPassword({
+        email: $("email").value.trim(),
+        password: $("password").value
+      });
+      if (error) throw error;
+
+      const { data: isAdmin, error: roleError } = await db.rpc("is_super_admin");
+      if (roleError) throw roleError;
+      if (!isAdmin) {
+        await db.auth.signOut();
+        throw new Error("Is account ko admin access nahi hai.");
+      }
+
+      await loadExams();
+      await loadPending().catch(err => { $("cMsg").textContent = "Error: " + err.message; });
+      $("password").value = "";
+      $("loginForm").hidden = true;
+      $("panel").hidden = false;
+    } catch (err) {
+      $("loginMsg").textContent = "Login nahi hua: " + err.message;
+    } finally {
+      $("loginBtn").disabled = false;
+    }
+  });
+
+  for (let c = 3; c <= 12; c++) $("cls").add(new Option("Class " + c, c));
+
+  async function loadExams() {
+    const { data, error } = await db.from("exams")
+      .select("id, exam_name, class, is_active, registration_opens_at, registration_closes_at, starts_at, last_start_at, results_publish_at")
+      .order("class");
+    if (error) throw error;
+    $("count").textContent = "Database mein exams: " + data.length;
+    $("list").replaceChildren(...data.map(x => {
+      const li = document.createElement("li");
+      li.textContent = "Class " + x.class + ": " + x.exam_name +
+        (x.is_active ? " (chalu)" : " (draft)");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = x.is_active ? "Exam band karein" : "Exam chalu karein";
+      btn.addEventListener("click", () => toggle(x, btn));
+      li.append(btn);
+      return li;
+    }));
+    exams = data;
+    const picked = $("tExam").value;
+    $("tExam").replaceChildren(...data.map(x => new Option("Class " + x.class + ": " + x.exam_name, x.id)));
+    if (data.some(x => x.id === picked)) $("tExam").value = picked;
+    fillTimes();
+    const chosen = $("exam").value;
+    $("exam").replaceChildren(...data.filter(x => !x.is_active)
+      .map(x => new Option("Class " + x.class + ": " + x.exam_name, x.id)));
+    if ([...$("exam").options].some(o => o.value === chosen)) $("exam").value = chosen;
+    await nextNumber();
+  }
+
+  let exams = [];
+  const TIMES = { ro: "registration_opens_at", rc: "registration_closes_at", st: "starts_at", ls: "last_start_at", rp: "results_publish_at" };
+  const local = iso => {
+    if (!iso) return "";
+    const d = new Date(iso);
+    return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  };
+  function fillTimes() {
+    const x = exams.find(e => e.id === $("tExam").value);
+    for (const [box, col] of Object.entries(TIMES)) $(box).value = x ? local(x[col]) : "";
+  }
+  $("tExam").addEventListener("change", () => { $("tMsg").textContent = ""; fillTimes(); });
+
+  $("tForm").addEventListener("submit", async e => {
+    e.preventDefault();
+    $("tMsg").textContent = "";
+    $("tBtn").disabled = true;
+    try {
+      const row = {};
+      for (const [box, col] of Object.entries(TIMES)) row[col] = new Date($(box).value).toISOString();
+      const [ro, rc, st, ls, rp] = Object.values(row);
+      if (new Date(rp) - new Date(ls) <= 30 * 60000)
+        throw new Error("Result aakhri paper khatam hone ke baad hona chahiye.");
+      if (rc <= ro) throw new Error("Form band hone ka time khulne ke baad hona chahiye.");
+      if (st <= rc) throw new Error("Exam form band hone ke baad hona chahiye.");
+      if (ls < st) throw new Error("Aakhri Start time slot shuru hone se pehle nahi ho sakta.");
+      if (new Date(st) - new Date(rc) < 7 * 86400000 &&
+          !confirm("Form band hone aur exam ke beech 7 din se kam hain. Phir bhi save karein?")) return;
+      const { data, error } = await db.from("exams").update(row)
+        .eq("id", $("tExam").value).select("id");
+      if (error) throw error;
+      if (!data.length) throw new Error("Time save nahi hua.");
+      await loadExams();
+      $("tMsg").textContent = "Time save ho gaya.";
+    } catch (err) {
+      $("tMsg").textContent = "Error: " + err.message;
+    } finally {
+      $("tBtn").disabled = false;
+    }
+  });
+
+  async function loadPending() {
+    const { data, error } = await db.rpc("admin_pending_consent");
+    if (error) throw error;
+    $("pending").replaceChildren(...data.map(p => {
+      const li = document.createElement("li"), btn = document.createElement("button");
+      li.textContent = p.full_name + ", Class " + p.class + ", Guardian: " +
+        (p.guardian_name || "nahi bhara") + ", Mobile: " + p.mobile;
+      btn.type = "button";
+      btn.textContent = "Consent verify hua";
+      btn.addEventListener("click", async () => {
+        if (!confirm("Kya guardian se sach mein consent mil gaya hai?")) return;
+        btn.disabled = true;
+        const { error } = await db.rpc("admin_approve_consent", { p_student_id: p.id });
+        $("cMsg").textContent = error ? "Error: " + error.message : "Consent save ho gaya.";
+        if (!error) await loadPending().catch(err => { $("cMsg").textContent = "Error: " + err.message; });
+        btn.disabled = false;
+      });
+      li.append(btn);
+      return li;
+    }));
+  }
+
+  $("docsBtn").addEventListener("click", async () => {
+    const { data, error } = await db.rpc("admin_verified_students");
+    if (error) { $("docsList").textContent = "Error: " + error.message; return; }
+    $("docsList").replaceChildren(...data.map(p => {
+      const li = document.createElement("li");
+      li.textContent = p.full_name + ", Class " + p.class;
+      for (const [kind, label] of [["photo", "Photo"], ["school-id", "School ID"]]) {
+        const btn = document.createElement("button"), out = document.createElement("p");
+        btn.type = "button";
+        btn.textContent = label + " dekhein";
+        btn.addEventListener("click", async () => {
+          const { data: file, error: e } = await db.storage.from(kind === "photo" ? "student-photos" : "student-docs")
+            .createSignedUrl(p.id + "/" + kind, 60);
+          if (e) { out.textContent = "Nahi mila: " + e.message; return; }
+          const a = document.createElement("a");
+          a.href = file.signedUrl;
+          a.target = "_blank";
+          a.rel = "noopener";
+          a.textContent = label + " kholein (1 minute tak)";
+          out.replaceChildren(a);
+        });
+        li.append(btn, out);
+      }
+      return li;
+    }));
+    if (!data.length) $("docsList").textContent = "Abhi koi verified student nahi hai.";
+  });
+
+  async function toggle(x, btn) {
+    $("msg").textContent = $("ok").textContent = "";
+    btn.disabled = true;
+    try {
+      if (!x.is_active) {
+        const { count, error } = await db.from("questions")
+          .select("id", { count: "exact", head: true }).eq("exam_id", x.id);
+        if (error) throw error;
+        if (count !== 25)
+          throw new Error(x.exam_name + ": " + count + " / 25 sawaal hain. 25 hone par hi chalu hoga.");
+      }
+      if (!confirm(x.exam_name + (x.is_active ? " band karein?" : " chalu karein?"))) return;
+      const { data, error } = await db.from("exams")
+        .update({ is_active: !x.is_active }).eq("id", x.id).select("id");
+      if (error) throw error;
+      if (!data.length) throw new Error("Exam update nahi hua.");
+      await loadExams();
+      $("ok").textContent = x.is_active ? "Exam band ho gaya." : "Exam chalu ho gaya.";
+    } catch (err) {
+      $("msg").textContent = "Error: " + err.message;
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function nextNumber() {
+    const id = $("exam").value;
+    $("qBtn").disabled = true;
+    if (!id) { $("qInfo").textContent = "Pehle ek exam banayein."; return null; }
+    const { data, error } = await db.from("questions")
+      .select("question_number").eq("exam_id", id);
+    if (error) throw error;
+    const used = new Set(data.map(q => q.question_number));
+    let n = 1;
+    while (used.has(n)) n++;
+    $("qInfo").textContent = "Save hue: " + used.size + " / 25";
+    $("qBtn").disabled = used.size >= 25;
+    return n;
+  }
+
+  $("exam").addEventListener("change", () =>
+    nextNumber().catch(err => { $("qMsg").textContent = "Error: " + err.message; }));
+
+  $("qForm").addEventListener("submit", async e => {
+    e.preventDefault();
+    $("qMsg").textContent = "";
+    try {
+      const n = await nextNumber();
+      if (!n || n > 25) return;
+      $("qBtn").disabled = true;
+      const v = id => $(id).value.trim();
+      if (["subject", "a", "b", "c", "d"].some(id => !v(id)))
+        throw new Error("Saare box bharein.");
+      const { data, error } = await db.from("questions").insert({
+        exam_id: v("exam"), question_number: n, question_text: v("subject"),
+        option_a: v("a"), option_b: v("b"), option_c: v("c"), option_d: v("d"),
+        correct_option: v("key")
+      }).select("id").single();
+      if (error) throw error;
+      const { error: keyError } = await db.rpc("save_answer_key",
+        { p_question_id: data.id, p_correct_option: v("key") });
+      if (keyError) {
+        await db.from("questions").delete().eq("id", data.id);
+        throw keyError;
+      }
+      ["subject", "a", "b", "c", "d", "key"].forEach(id => { $(id).value = ""; });
+      $("qMsg").textContent = "Sawaal " + n + " save ho gaya.";
+    } catch (err) {
+      $("qMsg").textContent = "Error: " + err.message;
+    }
+    await nextNumber().catch(() => {});
+  });
+
+  $("examForm").addEventListener("submit", async e => {
+    e.preventDefault();
+    $("msg").textContent = $("ok").textContent = "";
+    $("saveBtn").disabled = true;
+    try {
+      const name = $("name").value.trim();
+      if (!name) throw new Error("Exam ka naam likhein.");
+      const { error } = await db.from("exams").insert({
+        exam_name: name,
+        class: Number($("cls").value),
+        duration_minutes: 30,
+        total_questions: 25,
+        is_active: false
+      });
+      if (error) throw error;
+      $("examForm").reset();
+      $("ok").textContent = "Exam save ho gaya.";
+      await loadExams();
+    } catch (err) {
+      $("msg").textContent = "Error: " + err.message;
+    } finally {
+      $("saveBtn").disabled = false;
+    }
+  });
+
+  $("logoutBtn").addEventListener("click", async () => {
+    await db.auth.signOut();
+    $("panel").hidden = true;
+    $("loginForm").hidden = false;
+  });
+}
+</script>
+</body>
+</html>
